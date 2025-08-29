@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Recorridos – Alejandro Korn</title>
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    html, body { height: 100%; margin: 0; }
+    #map { height: 100%; width: 100%; }
+
+    /* Botonera */
+    .toolbar {
+      position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
+      display: flex; gap: 8px; z-index: 1000; flex-wrap: wrap;
+      background: rgba(255,255,255,0.95); padding: 8px 10px; border-radius: 12px;
+      box-shadow: 0 6px 20px rgba(0,0,0,.12);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial;
+    }
+    .toolbar button {
+      border: 0; padding: 8px 12px; border-radius: 10px; cursor: pointer; font-weight: 600;
+      background: #4c2882; color: #fff;
+    }
+    .toolbar button.secondary { background: #efefef; color: #141414; }
+    .toolbar .status { font-size: .9rem; font-weight: 600; margin-left: 6px; }
+
+    .hint {
+      position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%);
+      background: rgba(20,20,20,.85); color:#fff; padding: 8px 12px; border-radius: 10px; z-index:1000;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial; font-size: .9rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <button id="btn-linea">Marcar tramo</button>
+    <button id="btn-terminar" class="secondary" title="Termina el tramo actual">Terminar</button>
+    <button id="btn-deshacer" class="secondary">Deshacer último</button>
+    <button id="btn-borrar" class="secondary">Borrar todo</button>
+    <span class="status" id="status"></span>
+  </div>
+  <div id="map"></div>
+  <div class="hint">Tip: activá “Marcar tramo”, tocá un punto de inicio y luego un punto final. Podés repetir tantas veces como quieras.</div>
+
+  <!-- Leaflet JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    // ====== Configuración de mapa (centrado en Alejandro Korn) ======
+    const CENTER = [-35.03, -58.37];
+    const map = L.map('map', {
+      zoomControl: true,
+      minZoom: 12,
+      maxZoom: 19
+    }).setView(CENTER, 15);
+
+    // Restringir el paneo a un rectángulo alrededor de Alejandro Korn
+    const maxBounds = L.latLngBounds(
+      L.latLng(-35.09, -58.46), // Suroeste
+      L.latLng(-34.97, -58.28)  // Noreste
+    );
+    map.setMaxBounds(maxBounds);
+    map.on('drag', () => { map.panInsideBounds(maxBounds, { animate: false }); });
+
+    // Capa base OSM
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(map);
+
+    // ====== Estado y utilidades ======
+    const STORAGE_KEY = 'tramos_korn_v1';
+    let modoLinea = false;
+    let puntoInicio = null; // L.LatLng o null
+    let tramos = [];        // [[lat1,lng1],[lat2,lng2]]
+    let polylines = [];     // Referencias de L.polyline dibujadas
+
+    const statusEl = document.getElementById('status');
+    const btnLinea = document.getElementById('btn-linea');
+    const btnTerminar = document.getElementById('btn-terminar');
+    const btnDeshacer = document.getElementById('btn-deshacer');
+    const btnBorrar = document.getElementById('btn-borrar');
+
+    function setStatus(msg) { statusEl.textContent = msg || ''; }
+
+    // Guardar y cargar del localStorage
+    function guardar() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(tramos));
+    }
+    function cargar() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        tramos = raw ? JSON.parse(raw) : [];
+      } catch (e) { tramos = []; }
+    }
+
+    function dibujarTramo(coords, persist = false) {
+      const poly = L.polyline(coords, {
+        color: '#4c2882', weight: 5, opacity: 0.9
+      }).addTo(map);
+      polylines.push(poly);
+      if (persist) {
+        tramos.push(coords.map(ll => [ll.lat, ll.lng]));
+        guardar();
+      }
+    }
+
+    function redibujarTodo() {
+      polylines.forEach(p => map.removeLayer(p));
+      polylines = [];
+      tramos.forEach(pair => {
+        const coords = pair.map(([lat,lng]) => L.latLng(lat, lng));
+        dibujarTramo(coords, false);
+      });
+    }
+
+    // ====== Interacción de dibujo (segmento punto-a-punto) ======
+    map.on('click', (e) => {
+      if (!modoLinea) return;
+      if (!puntoInicio) {
+        puntoInicio = e.latlng;
+        L.circleMarker(puntoInicio, { radius: 5, color: '#4c2882', fillColor:'#4c2882', fillOpacity:1 }).addTo(map);
+        setStatus('Elegí el punto final del tramo…');
+      } else {
+        const puntoFin = e.latlng;
+        const coords = [puntoInicio, puntoFin];
+        dibujarTramo(coords, true);
+        puntoInicio = null;
+        setStatus('Tramo guardado. Podés marcar otro.');
+      }
+    });
+
+    // Botones
+    btnLinea.addEventListener('click', () => {
+      modoLinea = !modoLinea;
+      puntoInicio = null;
+      btnLinea.textContent = modoLinea ? 'Marcando… (tocar inicio y fin)' : 'Marcar tramo';
+      setStatus(modoLinea ? 'Elegí el punto de inicio del tramo…' : '');
+    });
+
+    btnTerminar.addEventListener('click', () => {
+      puntoInicio = null; // cancela un tramo en curso
+      setStatus('');
+    });
+
+    btnDeshacer.addEventListener('click', () => {
+      // Eliminar último tramo
+      if (tramos.length === 0) return;
+      tramos.pop();
+      guardar();
+      redibujarTodo();
+      setStatus('Último tramo eliminado.');
+    });
+
+    btnBorrar.addEventListener('click', () => {
+      if (!confirm('¿Borrar TODOS los tramos guardados?')) return;
+      tramos = [];
+      guardar();
+      redibujarTodo();
+      setStatus('Se borraron todos los tramos.');
+    });
+
+    // ====== Inicialización ======
+    cargar();
+    redibujarTodo();
+  </script>
+</body>
+</html>
